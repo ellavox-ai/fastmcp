@@ -69,6 +69,29 @@ export type SSEServer = {
   close: () => Promise<void>;
 };
 
+/**
+ * Used when no logger is passed. Debug output is dropped so request details
+ * never reach hosting logs by default.
+ */
+const defaultLogger: Logger = {
+  debug: () => {},
+  error: (...args) => console.error(...args),
+  info: (...args) => console.info(...args),
+  log: (...args) => console.log(...args),
+  warn: (...args) => console.warn(...args),
+};
+
+/**
+ * Copies an error for logging without its attached properties: HTTP client and
+ * Redis errors carry request headers and command arguments as own properties.
+ */
+const toLoggableError = (error: unknown): Error => {
+  const source = error instanceof Error ? error : new Error(String(error));
+  const copy = new Error(source.message);
+  copy.stack = source.stack;
+  return copy;
+};
+
 export interface ToolFilterContext {
   /** MCP request body/parameters */
   body?: unknown;
@@ -622,7 +645,8 @@ type ServerOptions<T extends FastMCPSessionAuth> = {
   };
   instructions?: string;
   /**
-   * Custom logger instance. If not provided, defaults to console.
+   * Custom logger instance. If not provided, defaults to console without debug
+   * output.
    * Use this to integrate with your own logging system.
    */
   logger?: Logger;
@@ -1196,7 +1220,7 @@ export class FastMCPSession<
         .catch((err) => {
           this.#logger.debug(
             "[FastMCP debug] Failed to sync session to store on close:",
-            err,
+            toLoggableError(err),
           );
         });
     }
@@ -1208,7 +1232,11 @@ export class FastMCPSession<
     try {
       await this.#server.close();
     } catch (error) {
-      this.#logger.error("[FastMCP error]", "could not close server", error);
+      this.#logger.error(
+        "[FastMCP error]",
+        "could not close server",
+        toLoggableError(error),
+      );
     }
   }
 
@@ -1475,7 +1503,7 @@ export class FastMCPSession<
       }).catch((err) => {
         this.#logger.debug(
           "[FastMCP debug] Failed to sync session to store:",
-          err,
+          toLoggableError(err),
         );
       });
     }, 50);
@@ -1642,7 +1670,11 @@ export class FastMCPSession<
 
   private setupErrorHandling() {
     this.#server.onerror = (error) => {
-      this.#logger.error("[FastMCP error]", error);
+      // The SDK appends the raw JSON-RPC message to some errors
+      this.#logger.error(
+        "[FastMCP error]",
+        new Error(error.message.replace(/: \{[\s\S]*$/, ": [payload omitted]")),
+      );
     };
   }
 
@@ -1949,7 +1981,10 @@ export class FastMCPSession<
             toolList = await this.#toolFilter(toolList, context);
           } catch (error) {
             // Log error but don't fail the request - return unfiltered tools
-            this.#logger.error("Tool filter function failed:", error);
+            this.#logger.error(
+              "Tool filter function failed:",
+              toLoggableError(error),
+            );
           }
         }
 
@@ -2268,7 +2303,7 @@ export class FastMCP<
 
     this.#options = options;
     this.#authenticate = options.authenticate;
-    this.#logger = options.logger || console;
+    this.#logger = options.logger || defaultLogger;
     this.#toolFilter = options.toolFilter;
   }
 
@@ -2526,7 +2561,6 @@ export class FastMCP<
                 "headers including:",
                 Object.keys(httpHeaders).filter((k) => k.startsWith("x-")),
               );
-              this.#logger.debug("Full headers object:", httpHeaders);
             }
 
             // In stateless mode, create a new session for each request
@@ -2545,7 +2579,7 @@ export class FastMCP<
                 .catch((err) => {
                   this.#logger.error(
                     "[FastMCP error] Failed to delete stateless session from store:",
-                    err,
+                    toLoggableError(err),
                   );
                 });
             }
@@ -2589,7 +2623,6 @@ export class FastMCP<
                 "headers including:",
                 Object.keys(httpHeaders).filter((k) => k.startsWith("x-")),
               );
-              this.#logger.debug("Full headers object:", httpHeaders);
             }
 
             return await this.#createSession(auth, httpHeaders);
@@ -2609,7 +2642,7 @@ export class FastMCP<
                 .catch((err) => {
                   this.#logger.error(
                     "[FastMCP error] Failed to delete session from store:",
-                    err,
+                    toLoggableError(err),
                   );
                 });
             }
@@ -2791,7 +2824,10 @@ export class FastMCP<
           return;
         }
       } catch (error) {
-        this.#logger.error("[FastMCP error] health endpoint error", error);
+        this.#logger.error(
+          "[FastMCP error] health endpoint error",
+          toLoggableError(error),
+        );
       }
     }
 
@@ -2972,7 +3008,7 @@ export class FastMCP<
         this.#sessionStore.delete(session.sessionId).catch((err) => {
           this.#logger.error(
             "[FastMCP error] Failed to delete session from store:",
-            err,
+            toLoggableError(err),
           );
         });
       }
