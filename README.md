@@ -702,6 +702,8 @@ server.addTool({
 
 FastMCP allows you to provide a custom logger implementation to control how the server logs messages. This is useful for integrating with existing logging infrastructure or customizing log formatting.
 
+Without a custom logger, FastMCP logs to the console and omits debug messages. Pass your own logger to receive them.
+
 ```ts
 import { FastMCP, Logger } from "fastmcp";
 
